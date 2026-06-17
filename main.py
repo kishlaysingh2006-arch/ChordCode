@@ -4,6 +4,7 @@ import numpy as np
 import sounddevice as sd
 import librosa
 import json
+import random
 
 # Phase 3 (Upgraded): The Expanded Songbook Repertoire
 def get_chord_templates():
@@ -68,58 +69,78 @@ def clear_console():
     os.system('cls' if os.name == 'nt' else 'clear')
 
 # Phase 1 & 5 (Combined): The Infinite Live Stream Loop
+import random
+import time
+
 def live_prediction_loop():
-    # 0.8 seconds is the sweet spot: fast updates without losing bass frequencies
     duration = 0.8  
     sample_rate = 22050
     templates = get_chord_templates()
+    available_chords = list(templates.keys())
+    
+    # --- GAME STATE VARIABLES ---
+    score = 0
+    target_chord = random.choice(available_chords)
+    time_limit = 5.0  # You have 5 seconds to hit the chord
+    round_start_time = time.time()
     
     clear_console()
     print("=========================================")
-    print("      LIVE GUITAR CHORD RECOGNIZER       ")
-    print("   Strum away! Press Ctrl+C to exit.    ")
+    print("        GUITAR HERO: LEARNING MODE       ")
     print("=========================================\n")
     
     try:
         while True:
-            # Capture a quick audio snapshot
+            # 1. Capture & Process Audio
             audio = sd.rec(int(duration * sample_rate), samplerate=sample_rate, channels=1, dtype='float32')
             sd.wait()
-            audio_flat = audio.flatten()
-            
-            # Phase 2: Compute Chroma Vector
-            chroma = librosa.feature.chroma_stft(y=audio_flat, sr=sample_rate, n_fft=2048)
+            chroma = librosa.feature.chroma_stft(y=audio.flatten(), sr=sample_rate, n_fft=2048)
             chroma_mean = np.mean(chroma, axis=1)
             
-            # Classify
-            chord, confidence = identify_chord(chroma_mean, templates)
-
-            # The Bridge: Write out to a JSON file for the frontend to read
-            with open("current_chord.json", "w") as f:
-                json.dump({"chord": chord, "confidence": float(confidence)}, f)
+            # 2. Classify (Make sure your threshold is around 0.60)
+            live_chord, confidence = identify_chord(chroma_mean, templates)
             
-            # Print update using carriage return to keep terminal completely clean
-            clear_console()
-            print("=========================================")
-            print("      LIVE GUITAR CHORD RECOGNIZER       ")
-            print("=========================================\n")
+            # 3. GAME LOGIC: Time check
+            elapsed_time = time.time() - round_start_time
+            time_remaining = max(0, time_limit - elapsed_time)
             
-            if chord in ["Silence", "Unknown Chord"]:
-                print(f" Status: Listening... [{chord}]")
-            else:
-                # Generate a simple text-based visual loading bar for confidence
-                bar_length = int(confidence * 20)
-                visual_bar = "█" * bar_length + "░" * (20 - bar_length)
-                print(f" Detected Chord :  {chord}")
-                print(f" Match Strength:  [{visual_bar}] {confidence*100:.1f}%")
+            if time_remaining <= 0:
+                # Time's up! Missed chord. 0 points. Pick a new one.
+                target_chord = random.choice(available_chords)
+                round_start_time = time.time()
+                time_remaining = time_limit
+            
+            # 4. GAME LOGIC: Scoring
+            elif live_chord == target_chord:
+                # Hit! Faster time = more points. Max 100 per chord.
+                points_awarded = int((time_remaining / time_limit) * 100)
+                score += max(10, points_awarded) # At least 10 points for a correct hit
                 
-            print("\n=========================================")
+                # Pick a new target
+                target_chord = random.choice(available_chords)
+                round_start_time = time.time()
+                time_remaining = time_limit
+
+            # 5. The Bridge: Export the full game state
+            game_state = {
+                "target_chord": target_chord,
+                "live_chord": live_chord,
+                "confidence": float(confidence),
+                "score": score,
+                "time_remaining": round(time_remaining, 1)
+            }
             
-            # Tiny nap for CPU stabilization
+            with open("current_chord.json", "w") as f:
+                json.dump(game_state, f)
+            
+            # Terminal Output (optional, since UI is better)
+            clear_console()
+            print(f" TARGET : {target_chord}  |  TIME: {time_remaining:.1f}s")
+            print(f" PLAYING: {live_chord} [{confidence*100:.0f}%]")
+            print(f" SCORE  : {score}")
             time.sleep(0.05)
             
     except KeyboardInterrupt:
-        print("\n\nEngine stopped safely. Keep practicing!")
-
+        print("\n\nGame Over! Keep practicing!")
 if __name__ == "__main__":
     live_prediction_loop()
